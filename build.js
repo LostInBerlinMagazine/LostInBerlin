@@ -22,6 +22,7 @@ jobs:
       - name: Generate RSS HTML
         run: |
           python3 - << 'EOF'
+          import html
           import re
           import requests
           import xml.etree.ElementTree as ET
@@ -33,12 +34,9 @@ jobs:
           root = ET.fromstring(r.content)
           items = root.findall(".//item")
 
-          ns = {
-              "media": "http://search.yahoo.com/mrss/",
-              "content": "http://purl.org/rss/1.0/modules/content/",
-          }
+          MEDIA_NS = "{http://search.yahoo.com/mrss/}"
 
-          html = """<!doctype html>
+          html_out = """<!doctype html>
           <html>
           <head>
             <meta charset="utf-8">
@@ -50,36 +48,46 @@ jobs:
           """
 
           for item in items:
-              title = item.find("title")
-              link = item.find("link")
+              title_el = item.find("title")
+              link_el = item.find("link")
+              if title_el is None or link_el is None:
+                  continue
+
+              title = (title_el.text or "").strip()
+              link = (link_el.text or "").strip()
 
               thumb = None
-              media_content = item.find("media:content", ns)
-              media_thumb = item.find("media:thumbnail", ns)
-              enclosure = item.find("enclosure")
-              content_encoded = item.find("content:encoded", ns)
+              mc = item.find(f"{MEDIA_NS}content")
+              mt = item.find(f"{MEDIA_NS}thumbnail")
+              enc = item.find("enclosure")
 
-              if media_content is not None and media_content.attrib.get("url"):
-                  thumb = media_content.attrib["url"]
-              elif media_thumb is not None and media_thumb.attrib.get("url"):
-                  thumb = media_thumb.attrib["url"]
-              elif enclosure is not None and enclosure.attrib.get("url"):
-                  thumb = enclosure.attrib["url"]
-              elif content_encoded is not None and content_encoded.text:
-                  m = re.search(r'<img[^>]+src=["\']([^"\']+)["\']', content_encoded.text)
-                  if m:
-                      thumb = m.group(1)
+              if mc is not None and mc.attrib.get("url"):
+                  thumb = mc.attrib["url"]
+              elif mt is not None and mt.attrib.get("url"):
+                  thumb = mt.attrib["url"]
+              elif enc is not None and enc.attrib.get("url"):
+                  thumb = enc.attrib["url"]
+              else:
+                  desc_el = item.find("description")
+                  if desc_el is not None and desc_el.text:
+                      desc_text = html.unescape(desc_el.text)
+                      m = re.search(r'<img[^>]+src=["\']([^"\']+)["\']', desc_text)
+                      if m:
+                          thumb = m.group(1)
 
-              if title is not None and link is not None:
-                  img_html = ""
-                  if thumb:
-                      img_html = f'<img src="{thumb}" alt="{title.text}" width="160" loading="lazy"> '
-                  html += f'<li>{img_html}<a href="{link.text}" target="_blank">{title.text}</a></li>\n'
+              safe_title = html.escape(title)
+              safe_link = html.escape(link)
+              img_html = ""
+              if thumb:
+                  safe_thumb = html.escape(thumb)
+                  img_html = f'<img src="{safe_thumb}" alt="{safe_title}" width="160" loading="lazy"> '
 
-          html += "</ul></body></html>"
+              html_out += f'<li>{img_html}<a href="{safe_link}" target="_blank">{safe_title}</a></li>\n'
+
+          html_out += "</ul></body></html>"
 
           with open("index.html", "w", encoding="utf-8") as f:
-              f.write(html)
+              f.write(html_out)
           EOF
 
       - name: Commit & Push safely
