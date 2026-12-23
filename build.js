@@ -1,6 +1,8 @@
-name: Debug RSS Build
+name: Build RSS Page
 
 on:
+  schedule:
+    - cron: "0 0 * * *"
   workflow_dispatch:
 
 permissions:
@@ -14,29 +16,57 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Download RSS + debug
+      - name: Install dependencies
+        run: pip install requests
+
+      - name: Generate RSS HTML
         run: |
-          echo "DOWNLOADING FEED..."
-          curl -L https://www.lostinberlin.com/feed/ -o feed.xml
+          python3 - << 'EOF'
+          import requests
+          import xml.etree.ElementTree as ET
 
-          echo "FILE SIZE:"
-          wc -c feed.xml
+          url = "https://www.lostinberlin.com/feed/"
+          r = requests.get(url, timeout=20)
+          r.raise_for_status()
 
-          echo "FIRST 30 LINES:"
-          head -n 30 feed.xml
+          root = ET.fromstring(r.content)
+          items = root.findall(".//item")
 
-      - name: Build HTML (safe minimal)
-        run: |
-          echo '<!DOCTYPE html><html><head><meta charset="UTF-8"><title>LostInBerlin</title></head><body><h1>LostInBerlin</h1><ul>' > index.html
+          html = """<!doctype html>
+          <html>
+          <head>
+            <meta charset="utf-8">
+            <title>RSS Feed</title>
+          </head>
+          <body>
+            <h1>LostInBerlin Articles</h1>
+            <ul>
+          """
 
-          echo "<li>DEBUG MODE - check Actions logs</li>" >> index.html
+          for item in items:
+              title = item.find("title")
+              link = item.find("link")
 
-          echo '</ul></body></html>' >> index.html
+              if title is not None and link is not None:
+                  html += f'<li><a href="{link.text}" target="_blank">{title.text}</a></li>'
 
-      - name: Commit result
+          html += "</ul></body></html>"
+
+          with open("index.html", "w", encoding="utf-8") as f:
+              f.write(html)
+          EOF
+
+      - name: Commit & Push safely
         run: |
           git config user.name "github-actions"
           git config user.email "github-actions@github.com"
-          git add index.html feed.xml
-          git commit -m "debug feed" || exit 0
-          git push
+          git add index.html
+
+          if git diff --cached --quiet; then
+            echo "No changes"
+            exit 0
+          fi
+
+          git commit -m "update rss"
+          git pull --rebase origin main
+          git push origin HEAD:main
